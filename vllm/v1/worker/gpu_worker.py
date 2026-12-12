@@ -617,6 +617,17 @@ class Worker(WorkerBase):
             raise RuntimeError(f"Unsupported device type: {self.device_config.device}")
 
         self._init_workspace_and_model_runner()
+        if envs.VLLM_UVM_POOL_BYTES:
+            try:
+                from uvm_allocator import UvmPool
+            except ImportError as exc:
+                raise RuntimeError(
+                    "VLLM_UVM_POOL_BYTES requires a working installation of the "
+                    "standalone uvm-allocator package"
+                ) from exc
+            self.model_runner.uvm_pool = UvmPool(
+                self.device, size_env="VLLM_UVM_POOL_BYTES"
+            )
 
     def _init_workspace_and_model_runner(self) -> None:
         """Set up the workspace manager, build the model runner, report usage."""

@@ -19,11 +19,11 @@ instead of embedding feature-specific logic directly.
 import functools
 import gc
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from copy import deepcopy
 from dataclasses import replace
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 import torch
@@ -203,10 +203,15 @@ from vllm.v1.worker.utils import (
 )
 from vllm.v1.worker.workspace import lock_workspace, use_workspace_lane
 
+if TYPE_CHECKING:
+    from uvm_allocator import UvmPool
+
 logger = init_logger(__name__)
 
 
 class GPUModelRunner(LoRAModelRunnerMixin):
+    uvm_pool: UvmPool | None = None
+
     def __init__(self, vllm_config: VllmConfig, device: torch.device):
         self.vllm_config = vllm_config
         self.model_config = vllm_config.model_config
@@ -455,6 +460,13 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                             load_dummy_weights,
                         )
                     self.speculator.free_unused_weights(self.model)
+            # Migrate post-processed weights before compilation or graph capture.
+            if self.uvm_pool is not None:
+                draft_model = self.get_draft_model()
+                models = (
+                    (self.model,) if draft_model is None else (self.model, draft_model)
+                )
+                self.uvm_pool.migrate_weights(models)
         time_after_load = time.perf_counter()
 
         self.model_memory_usage = m.consumed_memory
@@ -854,9 +866,13 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             # to its own attention support.
             self.speculator.init_cudagraph_manager(cudagraph_mode)
 
-        allocate_fn = None
+        allocate_fn: Callable[[int], torch.Tensor] | None = None
         if self.extensible_kv_cache is not None:
             allocate_fn = self.extensible_kv_cache.allocate
+        elif not is_profiling and (uvm_pool := self.uvm_pool) is not None:
+            allocate_fn = lambda nbytes: (
+                uvm_pool.allocate(nbytes).view(torch.int8).zero_()
+            )
 
         # Capture warmup providers that depend on allocated KV-cache strides.
         with self.jit_warmup_registry.activate():
@@ -2604,6 +2620,9 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         # cuBLAS workspaces created during capture would keep the graph pool alive.
         if current_platform.is_cuda():
             torch._C._cuda_clearCublasWorkspaces()
+        if self.uvm_pool is not None:
+            self.uvm_pool.destroy()
+            self.uvm_pool = None
         torch.accelerator.empty_cache()
         logger.debug("Cleaned up model weights, KV caches, and workspace")
 

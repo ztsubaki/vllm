@@ -350,6 +350,7 @@ if TYPE_CHECKING:
     VLLM_ELASTIC_EP_SCALE_UP_LAUNCH: bool = False
     VLLM_ELASTIC_EP_DRAIN_REQUESTS: bool = False
     VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS: bool = True
+    VLLM_UVM_POOL_BYTES: int = 0
     VLLM_XPU_SUPPORT_FP8_QUERY: bool | None = None
     VLLM_XPU_USE_SAMPLER_KERNEL: bool = True
     VLLM_XPU_INC_WNA16_BACKEND: Literal["auto", "ark", "w4a16", "w4a8"] = "auto"
@@ -2390,6 +2391,10 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS": lambda: bool(
         int(os.getenv("VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS", "1"))
     ),
+    # Capacity in bytes of each worker's CUDA managed memory pool for model
+    # weights and KV cache. Zero (default) keeps the standard allocators.
+    # Enabling UVM requires an explicit positive --kv-cache-memory-bytes.
+    "VLLM_UVM_POOL_BYTES": lambda: int(os.getenv("VLLM_UVM_POOL_BYTES", "0")),
     # whether use xpu specific sample kernel
     # Whether XPU attention takes an FP8 query. If unset, enabled on Xe3p
     # (native FP8) and disabled otherwise.

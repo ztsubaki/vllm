@@ -3427,6 +3427,39 @@ class VllmConfig:
             return
         cache_config._extensible_kv_cache_resolved = True
         requested = cache_config.enable_extensible_kv_cache
+        if uvm_bytes := envs.VLLM_UVM_POOL_BYTES:
+            if not 0 < uvm_bytes < (1 << 63):
+                raise ValueError("VLLM_UVM_POOL_BYTES must be in [0, 2**63 - 1]")
+            if not current_platform.is_cuda():
+                raise ValueError("VLLM_UVM_POOL_BYTES requires NVIDIA CUDA")
+            if (cache_config.kv_cache_memory_bytes or 0) <= 0:
+                raise ValueError(
+                    "VLLM_UVM_POOL_BYTES requires a positive --kv-cache-memory-bytes"
+                )
+            if cache_config.num_gpu_blocks_override is not None:
+                raise ValueError(
+                    "VLLM_UVM_POOL_BYTES is incompatible with "
+                    "--num-gpu-blocks-override; use --kv-cache-memory-bytes"
+                )
+            if requested:
+                raise ValueError("UVM requires a fixed, non-extensible KV cache")
+            if self.model_config is not None and self.model_config.enable_sleep_mode:
+                raise ValueError("UVM is incompatible with sleep mode")
+            if self.parallel_config.enable_elastic_ep:
+                raise ValueError("UVM is incompatible with elastic expert parallelism")
+            if self.load_config.load_format == "ipc_cache":
+                raise ValueError("UVM is incompatible with the ipc_cache loader")
+            offload = self.offload_config
+            if offload.uva.cpu_offload_gb or offload.prefetch.offload_group_size:
+                raise ValueError("UVM is incompatible with CPU weight offloading")
+            kv_transfer = self.kv_transfer_config
+            if kv_transfer is not None and (
+                kv_transfer.kv_cache_access() != KVCacheAccess.IN_PROCESS
+                or kv_transfer.uses_custom_mem_pool()
+            ):
+                raise ValueError("UVM requires a KV cache that stays in-process")
+            cache_config.enable_extensible_kv_cache = False
+            return
         kv_cache_access = (
             KVCacheAccess.IN_PROCESS
             if self.kv_transfer_config is None
