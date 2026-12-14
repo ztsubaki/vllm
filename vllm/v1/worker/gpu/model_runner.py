@@ -210,7 +210,10 @@ logger = init_logger(__name__)
 
 
 class GPUModelRunner(LoRAModelRunnerMixin):
-    uvm_pool: UvmPool | None = None
+    uvm_pool: "UvmPool | None" = None
+    uvm_step_hook: (
+        Callable[["GPUModelRunner", SchedulerOutput, InputBatch], None] | None
+    ) = None
 
     def __init__(self, vllm_config: VllmConfig, device: torch.device):
         self.vllm_config = vllm_config
@@ -2183,6 +2186,9 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             input_batch, batch_desc.cg_mode == CUDAGraphMode.FULL
         )
         self.step_timing.forward_start()
+        hook = self.uvm_step_hook
+        if hook is not None and not dummy_run and not is_profile:
+            hook(self, scheduler_output, input_batch)
 
         # Run model.
         if batch_desc.cg_mode == CUDAGraphMode.FULL:
@@ -2616,6 +2622,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             kv_cache.free()
             self.extensible_kv_cache = None
 
+        self.uvm_step_hook = None
         gc.collect()
         # cuBLAS workspaces created during capture would keep the graph pool alive.
         if current_platform.is_cuda():

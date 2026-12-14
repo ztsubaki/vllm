@@ -619,15 +619,15 @@ class Worker(WorkerBase):
         self._init_workspace_and_model_runner()
         if envs.VLLM_UVM_POOL_BYTES:
             try:
-                from uvm_allocator import UvmPool
+                from uvm_allocator import UvmPool, step_hook
             except ImportError as exc:
                 raise RuntimeError(
                     "VLLM_UVM_POOL_BYTES requires a working installation of the "
                     "standalone uvm-allocator package"
                 ) from exc
-            self.model_runner.uvm_pool = UvmPool(
-                self.device, size_env="VLLM_UVM_POOL_BYTES"
-            )
+            runner = self.model_runner
+            runner.uvm_pool = UvmPool(self.device, size_env="VLLM_UVM_POOL_BYTES")
+            runner.uvm_step_hook = step_hook
 
     def _init_workspace_and_model_runner(self) -> None:
         """Set up the workspace manager, build the model runner, report usage."""
